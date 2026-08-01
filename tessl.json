@@ -1,0 +1,17 @@
+{
+  "name": "iikit",
+  "mode": "vendored",
+  "dependencies": {
+    "tessl-labs/intent-integrity-kit": {
+      "version": "2.10.14"
+    }
+  },
+  "agents": [
+    "claude-code",
+    "cursor",
+    "gemini",
+    "codex",
+    "copilot",
+    "copilot-vscode"
+  ]
+}
