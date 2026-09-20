@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Verify BDD step coverage by detecting undefined/pending steps via framework dry-run
+# Verify BDD step coverage by detecting undefined/pending steps via framework dry-run.
+# For node-test and bun-test (no Gherkin binding layer) coverage is checked by @TS-NNN scenario ID.
 # Usage: verify-steps.sh [--json] <features-dir> <plan-file>
 
 set -euo pipefail
@@ -77,10 +78,71 @@ get_dry_run_command() {
         reqnroll)
             echo "dotnet test -e \"REQNROLL_DRY_RUN=true\""
             ;;
+        node-test|bun-test)
+            # No Gherkin binding layer: coverage is checked by scenario ID (see verify_scenario_ids)
+            echo "scenario-id"
+            ;;
         *)
             echo ""
             ;;
     esac
+}
+
+# =============================================================================
+# SCENARIO-ID COVERAGE (node-test, bun-test)
+# =============================================================================
+
+# Coverage for runners with no Gherkin binding layer. Every @TS-NNN tag in the
+# .feature files must be referenced by at least one test file in the repository
+# (files named *.test.*, *_test.*, or *.spec.*, outside node_modules, .git, .tessl
+# and the features directory). Output uses the same JSON shape as parse_results,
+# with "mode":"scenario-id" and the list of test files that carried a reference.
+verify_scenario_ids() {
+    local framework="$1"
+    local features_dir="$2"
+    local repo_root
+    repo_root=$(git -C "$features_dir" rev-parse --show-toplevel 2>/dev/null) || repo_root=$(pwd)
+
+    local test_files
+    test_files=$(find -L "$repo_root" -type f \( -name "*.test.*" -o -name "*_test.*" -o -name "*.spec.*" \) \
+        -not -path "*/node_modules/*" -not -path "*/.git/*" -not -path "*/.tessl/*" \
+        -not -path "*/.vger-work/*" -not -path "$features_dir/*" 2>/dev/null | LC_ALL=C sort)
+
+    local ids
+    ids=$(grep -rhoE "@TS-[0-9]+" "$features_dir"/*.feature 2>/dev/null | sed 's/^@//' | LC_ALL=C sort -u)
+    local scenario_count
+    scenario_count=$(grep -rchE "^\s*(Scenario:|Scenario Outline:)" "$features_dir"/*.feature 2>/dev/null | paste -sd+ - | bc 2>/dev/null) || scenario_count=0
+    [[ -z "$scenario_count" ]] && scenario_count=0
+
+    local total=0 matched=0 undefined=0
+    local details="" used_files=""
+    local id
+    for id in $ids; do
+        total=$((total + 1))
+        local hits
+        hits=$( [[ -n "$test_files" ]] && echo "$test_files" | xargs grep -lF -- "$id" 2>/dev/null ) || true
+        if [[ -n "$hits" ]]; then
+            matched=$((matched + 1))
+            used_files="$used_files"$'\n'"$hits"
+        else
+            undefined=$((undefined + 1))
+            details="${details}{\"step\":\"$id\",\"file\":\"unknown\",\"line\":0},"
+        fi
+    done
+    details="[${details%,}]"
+
+    local files_json=""
+    local f
+    for f in $(echo "$used_files" | grep -v '^$' | LC_ALL=C sort -u); do
+        files_json="${files_json}\"${f#$repo_root/}\","
+    done
+    files_json="[${files_json%,}]"
+
+    local status="PASS"
+    [[ "$undefined" -gt 0 || "$total" -eq 0 ]] && status="BLOCKED"
+
+    printf '{"status":"%s","framework":"%s","mode":"scenario-id","scenarios":%d,"total_steps":%d,"matched_steps":%d,"undefined_steps":%d,"pending_steps":0,"details":%s,"test_files":%s}' \
+        "$status" "$framework" "$scenario_count" "$total" "$matched" "$undefined" "$details" "$files_json"
 }
 
 # =============================================================================
@@ -311,6 +373,15 @@ fi
 dry_run_cmd=$(get_dry_run_command "$framework" "$FEATURES_DIR")
 if [[ -z "$dry_run_cmd" ]]; then
     output_degraded "$JSON_MODE"
+    exit 0
+fi
+
+# Built-in runners: coverage by scenario ID, no external tool involved
+if [[ "$dry_run_cmd" == "scenario-id" ]]; then
+    result_json=$(verify_scenario_ids "$framework" "$FEATURES_DIR")
+    output_result "$JSON_MODE" "$result_json"
+    status=$(echo "$result_json" | grep -o '"status":"[^"]*"' | cut -d'"' -f4)
+    [[ "$status" == "BLOCKED" ]] && exit 1
     exit 0
 fi
 

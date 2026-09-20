@@ -586,8 +586,8 @@ detect_framework() {
     if echo "$content" | grep -qi "pytest-bdd"; then
         echo "pytest-bdd|python"; return
     fi
-    # Python + behave
-    if echo "$content" | grep -qi "behave"; then
+    # Python + behave (word-bounded: prose such as "behaves identically" must not match)
+    if echo "$content" | grep -qiw "behave"; then
         echo "behave|python"; return
     fi
     # JavaScript/TypeScript + Cucumber
@@ -613,6 +613,15 @@ detect_framework() {
     # C# + Reqnroll
     if echo "$content" | grep -qi "reqnroll"; then
         echo "reqnroll|csharp"; return
+    fi
+
+    # Built-in JavaScript runners with no Gherkin binding layer.
+    # Scenarios are mapped to tests by their @TS-NNN tag (scenario-ID mode in verify-steps.sh).
+    if echo "$content" | grep -qi "node:test\|node --test\|node --run test"; then
+        echo "node-test|javascript"; return
+    fi
+    if echo "$content" | grep -qi "bun test\|bun:test"; then
+        echo "bun-test|typescript"; return
     fi
 
     # Fallback: detect language and infer default BDD framework
@@ -721,6 +730,24 @@ check_bdd_dependency() {
         @cucumber/cucumber)
             local pkg_json="$repo_root/package.json"
             if [[ -f "$pkg_json" ]] && grep -q "@cucumber/cucumber" "$pkg_json" 2>/dev/null; then
+                echo "$pkg_json"
+                return 0
+            fi
+            return 1
+            ;;
+        node-test)
+            # node:test ships with Node.js; the test script in package.json is the dependency evidence
+            local pkg_json="$repo_root/package.json"
+            if [[ -f "$pkg_json" ]] && grep -qE "node (--test|--run test)|node:test" "$pkg_json" 2>/dev/null; then
+                echo "$pkg_json"
+                return 0
+            fi
+            return 1
+            ;;
+        bun-test)
+            # bun test ships with Bun; the test script in package.json is the dependency evidence
+            local pkg_json="$repo_root/package.json"
+            if [[ -f "$pkg_json" ]] && grep -q "bun test" "$pkg_json" 2>/dev/null; then
                 echo "$pkg_json"
                 return 0
             fi

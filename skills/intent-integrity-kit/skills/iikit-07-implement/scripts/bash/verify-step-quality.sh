@@ -24,7 +24,7 @@ analyze_python() {
 
     # Inline Python script for AST analysis
     local python_script
-    python_script=$(cat <<'PYEOF'
+    IFS= read -r -d '' python_script <<'PYEOF' || true
 import ast
 import sys
 import os
@@ -234,7 +234,6 @@ def main():
 if __name__ == "__main__":
     main()
 PYEOF
-    )
 
     python3 -c "$python_script" "$step_defs_dir"
 }
@@ -264,7 +263,7 @@ analyze_javascript() {
 
     # Inline Node.js script for analysis
     local node_script
-    node_script=$(cat <<'JSEOF'
+    IFS= read -r -d '' node_script <<'JSEOF' || true
 const fs = require('fs');
 const path = require('path');
 
@@ -280,6 +279,8 @@ const TAUTOLOGY_PATTERNS = [
 const ASSERTION_PATTERNS = [
     /\bexpect\s*\(/,
     /\bassert\b/,
+    // A call to an assertion helper (a function whose name starts with expect or assert)
+    /\b(expect|assert)[A-Z_]\w*\s*\(/,
     /\bshould\b/,
     /\.to\.\w+/,
     /\.toEqual\b/,
@@ -290,7 +291,9 @@ const ASSERTION_PATTERNS = [
     /\.resolves/,
 ];
 
-const STEP_PATTERN = /\b(Given|When|Then)\s*\(\s*(['"`\/])([\s\S]*?)\2\s*,\s*((?:async\s+)?(?:function\s*\([^)]*\)|(?:\([^)]*\)|\w+)\s*=>))\s*\{/g;
+// Given/When/Then: Cucumber step bindings. test/it: node:test and bun test blocks
+// (scenario-ID mode), which must assert like a Then step.
+const STEP_PATTERN = /\b(Given|When|Then|test|it)\s*\(\s*(['"`\/])([\s\S]*?)\2\s*,\s*((?:async\s+)?(?:function\s*\([^)]*\)|(?:\([^)]*\)|\w+)\s*=>))\s*\{/g;
 
 function findStepBlocks(content) {
     const steps = [];
@@ -357,8 +360,8 @@ function analyzeFile(filepath) {
             continue;
         }
 
-        // Check for missing assertions in Then steps
-        if (stepType === 'then') {
+        // Check for missing assertions in Then steps and in test/it blocks
+        if (stepType === 'then' || stepType === 'test' || stepType === 'it') {
             const hasAssertion = ASSERTION_PATTERNS.some(p => p.test(body));
             if (!hasAssertion) {
                 issues.push({ step: label, file: filepath, line, issue: 'NO_ASSERTION', severity: 'FAIL' });
@@ -417,7 +420,6 @@ const result = {
 
 console.log(JSON.stringify(result));
 JSEOF
-    )
 
     local tmpjs
     tmpjs=$(mktemp /tmp/verify-step-quality-XXXXXX.cjs)

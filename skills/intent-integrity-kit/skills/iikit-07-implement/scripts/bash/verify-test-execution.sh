@@ -36,15 +36,28 @@ count_expected_tests() {
 }
 
 # Parse test count from common test runner outputs
-# Supports: Jest, Vitest, Pytest, Go test, Playwright, Mocha, Behave, Cucumber.js, Godog
+# Supports: Jest, Vitest, Pytest, Go test, Playwright, Mocha, Behave, Cucumber.js, Godog,
+#           node:test (TAP), bun test
 parse_test_output() {
     local output="$1"
     local passed=0
     local failed=0
     local total=0
 
+    # node:test TAP summary: "# tests N" / "# pass N" / "# fail N" (checked first: the
+    # "# pass" prefix is unique to TAP and its lines carry no "passed" word)
+    if echo "$output" | grep -qE "^# pass [0-9]+"; then
+        passed=$(echo "$output" | grep -E "^# pass [0-9]+" | tail -1 | grep -oE "[0-9]+") || passed=0
+        failed=$(echo "$output" | grep -E "^# fail [0-9]+" | tail -1 | grep -oE "[0-9]+") || failed=0
+        total=$(echo "$output" | grep -E "^# tests [0-9]+" | tail -1 | grep -oE "[0-9]+") || total=$((passed + failed))
+        [[ -z "$total" ]] && total=$((passed + failed))
+    # bun test summary: " N pass" / " N fail" on their own lines, then "Ran N tests across M files."
+    elif echo "$output" | grep -qE "^[[:space:]]*[0-9]+ pass[[:space:]]*$"; then
+        passed=$(echo "$output" | grep -E "^[[:space:]]*[0-9]+ pass[[:space:]]*$" | tail -1 | grep -oE "[0-9]+") || passed=0
+        failed=$(echo "$output" | grep -E "^[[:space:]]*[0-9]+ fail[[:space:]]*$" | tail -1 | grep -oE "[0-9]+") || failed=0
+        total=$((passed + failed))
     # Behave: "X features passed, Y failed" or "X scenarios passed, Y failed, Z skipped"
-    if echo "$output" | grep -qE "[0-9]+ scenario"; then
+    elif echo "$output" | grep -qE "[0-9]+ scenario"; then
         passed=$(echo "$output" | grep -oE "([0-9]+) scenario.*passed" | grep -oE "[0-9]+" | head -1) || passed=0
         failed=$(echo "$output" | grep -oE "([0-9]+) scenario.*failed" | grep -oE "[0-9]+" | head -1) || failed=0
         if [[ "$passed" -eq 0 ]] && [[ "$failed" -eq 0 ]]; then
@@ -173,6 +186,9 @@ case "${1:-help}" in
         echo "  parse-output <output-string>         Parse test runner output for counts"
         echo "  verify <specs-file> <output>         Compare expected vs actual"
         echo ""
-        echo "Supported test runners: Jest, Vitest, Pytest, Go test, Playwright, Mocha"
+        echo "Supported test runners: Jest, Vitest, Pytest, Go test, Playwright, Mocha, node:test (TAP), bun test"
+        echo ""
+        echo "Pass the runner's own captured output (e.g. npm test > test-output.log 2>&1)."
+        echo "A hand-written summary line is not execution evidence."
         ;;
 esac
