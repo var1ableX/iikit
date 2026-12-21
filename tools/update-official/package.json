@@ -1,0 +1,11 @@
+{
+  "name": "iikit-update",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "iikit-update": "./iikit-update.ts"
+  },
+  "dependencies": {
+    "commander": "^15.1.0"
+  }
+}
